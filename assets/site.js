@@ -1,3 +1,62 @@
+/* 방문 기록: 어느 쪽을 얼마나 읽고 무엇을 눌렀는지 보낸다. 카드 미리보기 영상의 자동 재생은 보내지 않는다.
+   받는 곳은 proposal.joonlab98.com Worker 의 portfolio.mjs. 실제 주소에서만 동작한다. */
+(() => {
+  if (location.hostname !== 'joonlab98.com') return;
+  const D = document, URL_ = 'https://proposal.joonlab98.com/portfolio/__ev';
+  const page = location.pathname.replace(/^\/portfolio/, '').replace(/index\.html$/, '') || '/';
+  const txt = (s, n) => (s || '').replace(/\u2060/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+  const wait = []; let ready = false;
+  const post = o => { try { navigator.sendBeacon(URL_, new Blob([o], { type: 'text/plain' })); } catch (e) {} };
+  const send = (type, label, x) => {
+    const o = JSON.stringify(Object.assign({ type, label: txt(label, 80), page, wd: navigator.webdriver ? 1 : 0 }, x));
+    if (ready) post(o); else wait.push(o);
+  };
+  const flush = () => { if (ready) return; ready = true; wait.splice(0).forEach(post); };
+  /* 첫 요청의 응답에서 방문자 쿠키를 받은 뒤 나머지를 보낸다 */
+  const ref = D.referrer && !D.referrer.startsWith(location.origin + '/portfolio') ? D.referrer : '';
+  const first = JSON.stringify({ type: 'page_view', label: txt(D.title, 80), page, ref, from: new URLSearchParams(location.search).get('from') || '', wd: navigator.webdriver ? 1 : 0 });
+  try { fetch(URL_, { method: 'POST', body: first, credentials: 'include', keepalive: true }).then(flush, flush); } catch (e) { flush(); }
+
+  D.addEventListener('pf:open', e => send('work', e.detail));
+  D.addEventListener('click', ev => {
+    const a = ev.target.closest('a,button,summary'); if (!a) return;
+    if (a.matches('a[data-id]') && !a.dataset.nav) return; /* 작업 창은 pf:open 으로 남는다 */
+    const href = a.getAttribute('href') || '', label = a.getAttribute('aria-label') || a.innerText || href;
+    const type = /^(mailto|tel):/.test(href) ? 'contact' : a.host && a.host !== location.host ? 'out' : 'click';
+    send(type, label, { href });
+  }, true);
+
+  /* 읽은 구역: 1초마다 지금 보고 있는 구역(작업 창이 열려 있으면 그 작업)에 1초를 더한다. 60초 동안 움직임이 없으면 세지 않는다 */
+  const dlg = D.getElementById('dlg'), heads = [...D.querySelectorAll('main h2,#contact h2')];
+  let act = Date.now(), sec = 0, max = 0, sent = 0; const read = new Map();
+  ['scroll', 'pointermove', 'pointerdown', 'keydown', 'touchstart'].forEach(t => addEventListener(t, () => { act = Date.now(); }, { passive: true, capture: true }));
+  const depth = () => { max = Math.max(max, Math.min(1, (scrollY + innerHeight) / D.documentElement.scrollHeight)); };
+  addEventListener('scroll', depth, { passive: true }); depth();
+  setInterval(() => {
+    if (D.hidden || Date.now() - act > 60000) return;
+    let name = '첫 화면';
+    if (dlg && dlg.open) name = '[작업] ' + D.getElementById('dt').textContent;
+    else for (const h of heads) if (h.offsetParent && h.getBoundingClientRect().top < innerHeight * .6) name = h.textContent;
+    name = txt(name, 28).replace(/\|/g, ' ');
+    sec++; read.set(name, (read.get(name) || 0) + 1);
+  }, 1000);
+  const leave = () => {
+    if (!sec && sent) return;
+    const top = [...read].filter(x => x[1] > 1).sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => x[0] + ' ' + x[1] + '초').join(' | ');
+    send('leave', '', { sec, scroll: Math.round(max * 100), read: top });
+    sec = 0; sent = 1; read.clear();
+  };
+  D.addEventListener('visibilitychange', () => { if (D.hidden) { flush(); leave(); } });
+  addEventListener('pagehide', () => { flush(); leave(); });
+
+  /* 조작 단추가 있는 영상(작업 창, 상세)만 절반과 끝을 남긴다 */
+  const done = new Set();
+  D.addEventListener('timeupdate', ev => {
+    const v = ev.target; if (!v.controls || !v.duration) return;
+    const n = (v.currentSrc || '').split('?')[0].split('/').slice(-2).join('/'), p = 100 * v.currentTime / v.duration;
+    [50, 95].forEach(q => { if (p >= q && !done.has(n + q)) { done.add(n + q); send('video_pct', n, { pct: q }); } });
+  }, true);
+})();
 (() => {
   const D = document, PRE = D.documentElement.dataset.pre || '';
   const rm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -96,6 +155,7 @@
   };
   const open = (id, start, from) => {
     const w = DATA[id]; if (!w) return;
+    D.dispatchEvent(new CustomEvent('pf:open', { detail: w.title }));
     const items = w.items; start = Math.min(start || 0, items.length - 1);
     dm.classList.toggle('tall', w.h > w.w);
     show(items[start], w);
